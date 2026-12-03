@@ -1,3 +1,24 @@
+# LAWRENCE & MAYO – FESTIVE VISION
+### Diwali AR Eyewear Experience (built on SHADE AR)
+
+> **LIGHT UP YOUR LOOK. CELEBRATE YOUR VISION.**
+
+A minimal, premium Diwali campaign layer on top of the original SHADE AR try-on.
+Palette: near-black, ivory and a single gold accent. The camera, MediaPipe face tracking,
+Three.js glasses and style switching are unchanged.
+
+## Festive features
+
+- **Light the diya** – five brass diyas above the eyewear bar. Tap to light (flame, glow, golden embers, soft bell); tap again to blow out. (`src/components/DiyaLedge.jsx`, `src/festive/diya.js`)
+- **Touch fireworks** – tap anywhere on the camera for a gold firework at that spot. (`src/festive/fx.js`)
+- **Virtual eyewear** – the four 3D frames in one horizontal carousel; switching never restarts the camera.
+- **Festive sound** – all sounds are synthesised live with the Web Audio API (no audio files): diya chime, firework launch/pop/crackle, eyewear whoosh, camera shutter, poster sparkle, optional background instrumental. One sound button opens: sound effects on/off, festive music on/off, volume. Settings persist for the session; audio starts only after the first tap. (`src/audio/sound.js`, `src/components/SoundControl.jsx`)
+- **Festive poster** – Capture composes the camera frame, the rendered 3D glasses, fireworks and diyas into a black-and-gold LAWRENCE & MAYO poster with the tagline. Preview, retake, download PNG. (`src/festive/poster.js`)
+
+The effects canvas is driven by the same `requestAnimationFrame` loop as tracking and rendering.
+
+---
+# Original SHADE AR documentation
 # SHADE AR – Virtual Eyewear Try-On
 
 SHADE AR is a browser-based augmented reality app for trying on sunglasses.

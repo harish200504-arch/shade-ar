@@ -5,6 +5,13 @@ import { GLASSES, DEFAULT_STYLE } from '../data/glasses';
 import StyleCarousel from './StyleCarousel';
 import CaptureModal from './CaptureModal';
 import Logo from './Logo';
+import SoundControl from './SoundControl';
+import DiyaLedge from './DiyaLedge';
+import { FestiveFX } from '../festive/fx';
+import { composePhoto, composePoster } from '../festive/poster';
+import { sound } from '../audio/sound';
+
+const DIYA_COUNT = 5;
 
 const ERRORS = {
   insecure: {
@@ -97,6 +104,16 @@ export default function TryOn({ onExit }) {
   const [shot, setShot] = useState(null);
   const [flash, setFlash] = useState(false);
 
+
+  // ---------- festive state ----------
+  const fxCanvasRef = useRef(null);
+  const fxRef = useRef(null);
+  const dockRef = useRef(null);
+  const capRef = useRef(0);
+  const [lit, setLit] = useState(() => Array(DIYA_COUNT).fill(false));
+  const [dockH, setDockH] = useState(160);
+  const [hint, setHint] = useState(true);
+
   // ---------- camera ----------
   const stopStream = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -125,8 +142,9 @@ export default function TryOn({ onExit }) {
     stopLoop();
     let lastVideoTime = -1;
     let lostFrames = 0;
-    const loop = () => {
+    const loop = (now) => {
       rafRef.current = requestAnimationFrame(loop);
+      fxRef.current?.update(now); // 2D festive effects share this single loop
       const video = videoRef.current;
       const scene = sceneRef.current;
       if (!video || !scene || video.readyState < 2 || !video.videoWidth) return;
@@ -226,8 +244,69 @@ export default function TryOn({ onExit }) {
     };
   }, [attempt, startLoop, startStream, stopLoop, stopStream]);
 
+  // ---------- festive layer ----------
+  useEffect(() => {
+    fxRef.current = new FestiveFX(fxCanvasRef.current);
+    const stage = stageRef.current;
+    const dock = dockRef.current;
+    const ro = new ResizeObserver(() => {
+      fxRef.current?.resize();
+      setDockH(dock.offsetHeight);
+    });
+    ro.observe(stage);
+    ro.observe(dock);
+    return () => {
+      ro.disconnect();
+      fxRef.current?.dispose();
+      fxRef.current = null;
+    };
+  }, []);
+
+  // Keep the soft ember emitters on top of the lit diyas
+  useEffect(() => {
+    const f = fxRef.current;
+    const stage = stageRef.current;
+    if (!f || !stage) return;
+    const sr = stage.getBoundingClientRect();
+    const els = stage.querySelectorAll('.diya');
+    lit.forEach((on, i) => {
+      const el = els[i];
+      if (on && el) {
+        const r = el.getBoundingClientRect();
+        f.setEmitter(`diya${i}`, { x: r.left - sr.left + r.width / 2, y: r.top - sr.top + r.height * 0.2 });
+      } else f.setEmitter(`diya${i}`, null);
+    });
+  }, [lit, dockH]);
+
+  // The "tap for fireworks" hint fades away on its own
+  useEffect(() => {
+    if (phase !== 'running' || !hint) return undefined;
+    const t = setTimeout(() => setHint(false), 6000);
+    return () => clearTimeout(t);
+  }, [phase, hint]);
+
+  const onStageTap = (e) => {
+    if (phase !== 'running') return;
+    const r = stageRef.current.getBoundingClientRect();
+    fxRef.current?.firework(e.clientX - r.left, e.clientY - r.top);
+    setHint(false);
+  };
+
+  const toggleDiya = (i, el) => {
+    const on = !lit[i];
+    setLit((l) => l.map((v, k) => (k === i ? on : v)));
+    const r = el.getBoundingClientRect();
+    const sr = stageRef.current.getBoundingClientRect();
+    const x = r.left - sr.left + r.width / 2;
+    if (on) {
+      sound.diya((x / sr.width) * 2 - 1);
+      fxRef.current?.embers(x, r.top - sr.top + r.height * 0.3);
+    } else sound.tick();
+  };
+
   // ---------- user actions ----------
   const selectStyle = (id) => {
+    if (id !== styleRef.current) sound.whoosh();
     styleRef.current = id;
     setStyleId(id);
     sceneRef.current?.setStyle(id); // instant swap: camera + tracking keep running
@@ -254,46 +333,43 @@ export default function TryOn({ onExit }) {
     }
   };
 
-  const capture = () => {
+  const capture = async () => {
     const video = videoRef.current;
     const scene = sceneRef.current;
-    if (!video || !scene || !video.videoWidth) return;
-    const w = video.videoWidth;
-    const h = video.videoHeight;
-    scene.render();
-
-    const out = document.createElement('canvas');
-    out.width = w;
-    out.height = h;
-    const ctx = out.getContext('2d');
-    // Mirror like the live preview, then stack video + 3D glasses.
-    ctx.save();
-    ctx.translate(w, 0);
-    ctx.scale(-1, 1);
-    ctx.drawImage(video, 0, 0, w, h);
-    ctx.drawImage(scene.renderer.domElement, 0, 0, w, h);
-    ctx.restore();
-
-    // Signature
-    const style = GLASSES.find((g) => g.id === styleId);
-    const pad = Math.round(w * 0.03);
-    const size = Math.max(14, Math.round(w * 0.022));
-    ctx.font = `700 ${size}px Manrope, Arial, sans-serif`;
-    ctx.fillStyle = 'rgba(255,255,255,0.92)';
-    ctx.shadowColor = 'rgba(0,0,0,0.5)';
-    ctx.shadowBlur = size * 0.6;
-    ctx.fillText(`SHADE AR  ·  ${style?.name.toUpperCase() ?? ''}`, pad, h - pad);
-
+    if (!video || !scene || !video.videoWidth || shot) return;
+    scene.render(); // make sure the glasses canvas holds the current frame
+    sound.shutter();
     setFlash(true);
     setTimeout(() => setFlash(false), 450);
-    out.toBlob((blob) => {
-      if (!blob) return;
-      setShot({ url: URL.createObjectURL(blob), name: `shade-ar-${styleId}-${Date.now()}.png` });
-    }, 'image/png');
+
+    const style = GLASSES.find((g) => g.id === styleId);
+    const name = `lawrence-mayo-festive-vision-${styleId}-${Date.now()}.png`;
+    setShot({ url: null, name });
+    const id = ++capRef.current;
+    try {
+      const stage = stageRef.current;
+      const photo = await composePhoto({
+        stage,
+        video,
+        glCanvas: scene.renderer.domElement,
+        fx: fxRef.current,
+        diyas: [...stage.querySelectorAll('.diya')].map((el, i) => ({ el, lit: lit[i] })),
+      });
+      const poster = await composePoster(photo, { styleName: style?.name ?? '' });
+      const blob = await new Promise((resolve) => poster.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('Poster encoding failed');
+      if (capRef.current !== id) return; // user closed the preview meanwhile
+      setShot({ url: URL.createObjectURL(blob), name });
+      sound.sparkle();
+    } catch (err) {
+      console.error('[festive-vision] poster failed', err);
+      setShot(null);
+    }
   };
 
   const closeShot = () => {
-    if (shot) URL.revokeObjectURL(shot.url);
+    capRef.current++;
+    if (shot?.url) URL.revokeObjectURL(shot.url);
     setShot(null);
   };
 
@@ -308,9 +384,7 @@ export default function TryOn({ onExit }) {
   let statusText = loadingText;
   let statusKind = 'loading';
   if (running) {
-    statusText = faceFound
-      ? 'Face detected – Enjoy your virtual try-on!'
-      : 'Face not detected. Please look towards the camera.';
+    statusText = faceFound ? 'Face detected' : 'Look towards the camera';
     statusKind = faceFound ? 'ok' : 'warn';
   } else if (phase === 'stopped') {
     statusText = 'Camera stopped';
@@ -321,20 +395,21 @@ export default function TryOn({ onExit }) {
   }
 
   return (
-    <div className="tryon">
+    <div className="tryon" style={{ '--dock-h': `${dockH}px` }}>
       <div className="stage" ref={stageRef}>
         <video ref={videoRef} className="stage-media" playsInline muted autoPlay />
         <canvas ref={canvasRef} className="stage-media stage-canvas" />
         <div className="stage-vignette" />
+        <div className="tap-layer" onPointerDown={onStageTap} />
+        <canvas ref={fxCanvasRef} className="fx-canvas" />
+        {running && <DiyaLedge lit={lit} onToggle={toggleDiya} />}
+
+        {running && hint && faceFound && <p className="tap-hint">Tap anywhere for fireworks</p>}
 
         {running && !faceFound && (
           <div className="face-guide" aria-hidden="true">
             <div className="face-oval" />
-            <ul className="face-tips">
-              <li>Centre your face in the oval</li>
-              <li>Face the light, not a window behind you</li>
-              <li>Keep about an arm’s length from the screen</li>
-            </ul>
+            <p className="face-tip">Centre your face in the oval</p>
           </div>
         )}
 
@@ -350,7 +425,7 @@ export default function TryOn({ onExit }) {
             <h2>Camera stopped</h2>
             <p>Your camera is off. Start it again whenever you’re ready.</p>
             <div className="panel-actions">
-              <button className="btn btn-light" onClick={restartCamera}>
+              <button className="btn btn-gold" onClick={restartCamera}>
                 Restart camera
               </button>
               <button className="btn btn-ghost" onClick={exit}>
@@ -361,11 +436,11 @@ export default function TryOn({ onExit }) {
         )}
 
         {phase === 'error' && error && (
-          <div className="overlay-panel overlay-error" role="alert">
+          <div className="overlay-panel" role="alert">
             <h2>{error.title}</h2>
             <p>{error.message}</p>
             <div className="panel-actions">
-              <button className="btn btn-light" onClick={() => setAttempt((a) => a + 1)}>
+              <button className="btn btn-gold" onClick={() => setAttempt((a) => a + 1)}>
                 Try again
               </button>
               <button className="btn btn-ghost" onClick={exit}>
@@ -386,29 +461,31 @@ export default function TryOn({ onExit }) {
           <span className="status-dot" />
           <span className="status-text">{statusText}</span>
         </div>
-        <button
-          className="icon-btn"
-          onClick={running ? stopCamera : exit}
-          aria-label={running ? 'Stop camera' : 'Close'}
-          title={running ? 'Stop camera' : 'Close'}
-        >
-          {running ? (
-            <svg viewBox="0 0 24 24" width="18" height="18"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" /></svg>
-          ) : (
-            <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
-          )}
-          <span className="icon-btn-label">{running ? 'Stop' : 'Close'}</span>
-        </button>
+        <div className="top-actions">
+          <SoundControl />
+          <button
+            className="icon-btn"
+            onClick={running ? stopCamera : exit}
+            aria-label={running ? 'Stop camera' : 'Close'}
+            title={running ? 'Stop camera' : 'Close'}
+          >
+            {running ? (
+              <svg viewBox="0 0 24 24" width="16" height="16"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" /></svg>
+            ) : (
+              <svg viewBox="0 0 24 24" width="16" height="16"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
+            )}
+          </button>
+        </div>
       </header>
 
-      <footer className="tryon-bottom">
+      <footer className="tryon-bottom" ref={dockRef}>
         <StyleCarousel items={GLASSES} activeId={styleId} onSelect={selectStyle} />
         <button
           className="capture-btn"
           onClick={capture}
           disabled={!running}
-          aria-label="Capture photo"
-          title={faceFound ? 'Capture photo' : 'Capture photo (no face detected yet)'}
+          aria-label="Capture my festive look"
+          title="Capture my festive look"
         >
           <span className="capture-ring" />
           <span className="capture-label">Capture</span>
