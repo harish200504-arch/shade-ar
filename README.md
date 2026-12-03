@@ -9,6 +9,7 @@ Three.js glasses and style switching are unchanged.
 
 ## Festive features
 
+- **Interactive string lights (homepage)** – a scalloped garland of warm bulbs under the header, simulated with gravity (Verlet rope). Move the cursor or drag a finger through it and the bulbs swing, bounce and glow; tap/click near it for a little burst; scrolling makes it bounce. Canvas never blocks clicks or scrolling and pauses when off-screen. (src/components/StringLights.jsx)
 - **Light the diya** – five brass diyas above the eyewear bar. Tap to light (flame, glow, golden embers, soft bell); tap again to blow out. (`src/components/DiyaLedge.jsx`, `src/festive/diya.js`)
 - **Touch fireworks** – tap anywhere on the camera for a gold firework at that spot. (`src/festive/fx.js`)
 - **Virtual eyewear** – the four 3D frames in one horizontal carousel; switching never restarts the camera.

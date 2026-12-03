@@ -1,5 +1,6 @@
 import Logo from './Logo';
 import HeroGlasses from './HeroGlasses';
+import StringLights from './StringLights';
 import { GLASSES } from '../data/glasses';
 import { sound } from '../audio/sound';
 
@@ -14,6 +15,7 @@ export default function Home({ onStart }) {
       <header className="home-nav">
         <Logo />
         <span className="nav-note">Diwali Edition</span>
+        <StringLights />
       </header>
 
       <main className="hero">
